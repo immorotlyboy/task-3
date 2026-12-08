@@ -1,38 +1,36 @@
-import io
+"""
+Student Exam Performance & Success
+Data preprocessing + visualizations (Streamlit app)
+
+Run locally:   streamlit run app.py
+"""
+from pathlib import Path
+
 import numpy as np
 import pandas as pd
-import streamlit as st
 import matplotlib.pyplot as plt
 import seaborn as sns
+import streamlit as st
 
-st.set_page_config(page_title="Data Preprocessing Studio", page_icon="📊", layout="wide")
-sns.set_theme(style="whitegrid")
+# --------------------------------------------------------------------------
+# Page setup
+# --------------------------------------------------------------------------
+st.set_page_config(page_title="Student Exam Performance", page_icon="🎓", layout="wide")
+sns.set_theme(style="whitegrid", font_scale=1.0)
 
-st.title("📊 Data Preprocessing Studio")
-st.write("Upload a CSV file, explore it, clean missing/invalid values, encode categorical columns, visualize the results, and download the processed data.")
+CSV_NAME = "Student Exam Performance & Success.csv"
+CSV_PATH = Path(__file__).parent / CSV_NAME
 
-# Columns and mappings follow the supplied Task 2 notebook.
-ORDINAL_MAPS = {
-    "class_participation": {"Low": 0, "Medium": 1, "High": 2, "Unknown": -1},
-    "study_consistency": {"Low": 0, "Medium": 1, "High": 2, "Unknown": -1},
-    "revision_frequency": {"Rarely": 0, "Weekly": 1, "Daily": 2, "Unknown": -1},
-    "notes_quality": {"Poor": 0, "Average": 1, "Excellent": 2, "Unknown": -1},
-    "sleep_quality": {"Poor": 0, "Fair": 1, "Good": 2, "Excellent": 3, "Unknown": -1},
-    "motivation_level": {"Low": 0, "Medium": 1, "High": 2, "Unknown": -1},
-    "educational_app_usage": {"Low": 0, "Moderate": 1, "High": 2, "Unknown": -1},
-    "exam_difficulty": {"Easy": 0, "Medium": 1, "Hard": 2, "Unknown": -1},
-    "performance_level": {"Low": 0, "Medium": 1, "High": 2, "Unknown": -1},
-    "performance_grade": {"F": 0, "D": 1, "C": 2, "B": 3, "A": 4, "Unknown": -1},
+NUMERIC_COLS = ["previous_gpa", "attendance_percentage", "sleep_hours", "time_management_score"]
+
+# Logical ranges: values outside are errors -> NaN -> median
+VALID_RANGES = {
+    "attendance_percentage": (0, 100),
+    "sleep_hours": (0, 24),
+    "previous_gpa": (0, None),
+    "time_management_score": (0, None),
 }
-BINARY_MAPS = {
-    "pass_status": {"Fail": 0, "Pass": 1, "Unknown": -1},
-    "internet_access": {"No": 0, "Yes": 1, "Unknown": -1},
-}
-NOMINAL_COLS = [
-    "gender", "education_level", "school_type", "urban_rural",
-    "study_environment", "study_method", "break_frequency",
-    "device_availability", "family_income", "parent_education"
-]
+
 CAT_COLS = [
     "gender", "education_level", "school_type", "family_income",
     "parent_education", "urban_rural", "class_participation",
@@ -40,287 +38,342 @@ CAT_COLS = [
     "revision_frequency", "notes_quality", "sleep_quality",
     "break_frequency", "motivation_level", "internet_access",
     "device_availability", "educational_app_usage", "exam_difficulty",
-    "performance_grade", "pass_status", "performance_level"
+    "performance_grade", "pass_status", "performance_level",
 ]
 
-def clean_data(data: pd.DataFrame):
-    df = data.copy()
-    log = []
+PLACEHOLDERS = r"^\s*(missing|unknown_category|n/a|na|nan|null|\?|-)?\s*$"
+MISSING_LABELS = ["Missing", "Unknown_Category", "N/A", "Na", "Nan", "Null", "", "?", "-"]
 
-    # Remove duplicate rows (the notebook checks duplicates; here we apply the removal).
-    duplicate_count = int(df.duplicated().sum())
-    if duplicate_count:
-        df = df.drop_duplicates().copy()
-    log.append(f"Removed {duplicate_count:,} duplicate rows.")
+ORDINAL_MAPS = {
+    "class_participation":   {"Low": 0, "Medium": 1, "High": 2, "Unknown": -1},
+    "study_consistency":     {"Low": 0, "Medium": 1, "High": 2, "Unknown": -1},
+    "revision_frequency":    {"Rarely": 0, "Weekly": 1, "Daily": 2, "Unknown": -1},
+    "notes_quality":         {"Poor": 0, "Average": 1, "Excellent": 2, "Unknown": -1},
+    "sleep_quality":         {"Poor": 0, "Fair": 1, "Good": 2, "Excellent": 3, "Unknown": -1},
+    "motivation_level":      {"Low": 0, "Medium": 1, "High": 2, "Unknown": -1},
+    "educational_app_usage": {"Low": 0, "Moderate": 1, "High": 2, "Unknown": -1},
+    "exam_difficulty":       {"Easy": 0, "Medium": 1, "Hard": 2, "Unknown": -1},
+    "performance_level":     {"Low": 0, "Medium": 1, "High": 2, "Unknown": -1},
+    "performance_grade":     {"F": 0, "D": 1, "C": 2, "B": 3, "A": 4, "Unknown": -1},
+}
 
-    # Text normalization for common missing-value spellings.
-    missing_tokens = ["", " ", "missing", "Missing", "NA", "N/A", "null", "NULL"]
-    for col in df.columns:
-        if df[col].dtype == "object" or pd.api.types.is_string_dtype(df[col]):
-            df[col] = df[col].replace(missing_tokens, np.nan)
+BINARY_MAPS = {
+    "pass_status":     {"Fail": 0, "Pass": 1, "Unknown": -1},
+    "internet_access": {"No": 0, "N": 0, "0": 0, "False": 0,
+                        "Yes": 1, "Y": 1, "1": 1, "True": 1,
+                        "Unknown": -1},
+}
 
-    # Notebook-specific treatment of columns.
-    if "parent_education" in df.columns:
-        df["parent_education"] = df["parent_education"].fillna("Unknown")
-        log.append("parent_education: missing values replaced with 'Unknown'.")
+NOMINAL_COLS = [
+    "gender", "education_level", "school_type", "urban_rural",
+    "study_environment", "study_method", "break_frequency",
+    "device_availability", "family_income", "parent_education",
+]
 
-    for col in ["previous_gpa", "attendance_percentage", "sleep_hours", "time_management_score"]:
+PROFILE_COLS = ["gender", "education_level", "school_type", "family_income",
+                "parent_education", "urban_rural", "internet_access",
+                "device_availability", "study_environment"]
+HABIT_COLS = ["class_participation", "study_consistency", "study_method",
+              "revision_frequency", "notes_quality", "sleep_quality",
+              "break_frequency", "motivation_level", "educational_app_usage",
+              "exam_difficulty"]
+
+
+# --------------------------------------------------------------------------
+# Data pipeline
+# --------------------------------------------------------------------------
+def missing_report(d: pd.DataFrame) -> pd.Series:
+    """Missing per column: real NaN + placeholder strings + junk text in numeric columns."""
+    miss = d.replace(PLACEHOLDERS, np.nan, regex=True).isna().sum()
+    for c in NUMERIC_COLS:
+        if c in d.columns:
+            miss[c] = max(miss[c], pd.to_numeric(d[c], errors="coerce").isna().sum())
+    return miss
+
+
+def clean_data(raw: pd.DataFrame):
+    """Cleaning + missing values + text standardization + duplicates."""
+    df = raw.copy()
+    log = {}
+
+    # 1) wrong dtypes -> numeric
+    for col in NUMERIC_COLS:
         if col in df.columns:
             df[col] = pd.to_numeric(df[col], errors="coerce")
 
-    if "previous_gpa" in df.columns:
-        n = int(df["previous_gpa"].isna().sum())
-        df["previous_gpa"] = df["previous_gpa"].fillna(df["previous_gpa"].median())
-        log.append(f"previous_gpa: converted to numeric and filled {n:,} missing/invalid values with the median.")
-
-    if "attendance_percentage" in df.columns:
-        invalid = int((df["attendance_percentage"] > 100).sum())
-        df.loc[df["attendance_percentage"] > 100, "attendance_percentage"] = np.nan
-        n = int(df["attendance_percentage"].isna().sum())
-        df["attendance_percentage"] = df["attendance_percentage"].fillna(df["attendance_percentage"].median())
-        log.append(f"attendance_percentage: {invalid:,} values above 100 treated as invalid; {n:,} missing/invalid values filled with the median.")
-
-    if "notes_quality" in df.columns:
-        df["notes_quality"] = df["notes_quality"].replace(r"^\\s*missing\\s*$", "Unknown", regex=True)
-        df["notes_quality"] = df["notes_quality"].fillna("Unknown")
-        log.append("notes_quality: missing values replaced with 'Unknown'.")
-
-    if "sleep_hours" in df.columns:
-        invalid = int((df["sleep_hours"] > 24).sum())
-        df.loc[df["sleep_hours"] > 24, "sleep_hours"] = np.nan
-        n = int(df["sleep_hours"].isna().sum())
-        df["sleep_hours"] = df["sleep_hours"].fillna(df["sleep_hours"].median())
-        log.append(f"sleep_hours: {invalid:,} values above 24 treated as invalid; {n:,} missing/invalid values filled with the median.")
-
-    for col in ["sleep_quality", "device_availability"]:
-        if col in df.columns:
-            df[col] = df[col].replace(r"^\\s*missing\\s*$", np.nan, regex=True).fillna("Unknown")
-            log.append(f"{col}: missing values replaced with 'Unknown'.")
-
-    if "time_management_score" in df.columns:
-        n = int(df["time_management_score"].isna().sum())
-        df["time_management_score"] = df["time_management_score"].fillna(df["time_management_score"].median())
-        log.append(f"time_management_score: converted to numeric and filled {n:,} missing/invalid values with the median.")
-
-    # Remaining missing values: median for numeric columns, Unknown for categorical/text columns.
-    for col in df.columns:
-        n = int(df[col].isna().sum())
-        if n == 0:
+    # 2) invalid values -> NaN
+    invalid_counts = {}
+    for col, (low, high) in VALID_RANGES.items():
+        if col not in df.columns:
             continue
-        if pd.api.types.is_numeric_dtype(df[col]):
-            median = df[col].median()
-            if pd.notna(median):
-                df[col] = df[col].fillna(median)
-            else:
-                df[col] = df[col].fillna(0)
-            method = "median (or 0 if no median exists)"
-        else:
-            df[col] = df[col].fillna("Unknown")
-            method = "'Unknown'"
-        log.append(f"{col}: remaining {n:,} missing values filled using {method}.")
+        bad = pd.Series(False, index=df.index)
+        if low is not None:
+            bad |= df[col] < low
+        if high is not None:
+            bad |= df[col] > high
+        invalid_counts[col] = int(bad.sum())
+        df.loc[bad, col] = np.nan
+    log["invalid_values"] = invalid_counts
 
+    # 3) numeric missing -> median
+    medians = {}
+    for col in NUMERIC_COLS:
+        if col in df.columns:
+            medians[col] = float(df[col].median())
+            df[col] = df[col].fillna(medians[col])
+    log["medians"] = medians
+
+    # 4) categorical: standardize text, missing -> 'Unknown'
+    for col in [c for c in CAT_COLS if c in df.columns]:
+        df[col] = df[col].astype("string").str.strip().str.title()
+        df[col] = df[col].mask(df[col].isin(MISSING_LABELS)).fillna("Unknown")
+
+    # 5) duplicates
+    before = len(df)
+    df = df.drop_duplicates().reset_index(drop=True)
+    log["duplicates_removed"] = before - len(df)
     return df, log
 
-def encode_data(data: pd.DataFrame):
-    encoded = data.copy()
-    log = []
 
-    # Standardize category text before applying mappings.
-    available_cat_cols = [c for c in CAT_COLS if c in encoded.columns]
-    for col in available_cat_cols:
-        encoded[col] = encoded[col].astype("string").str.strip().str.title()
-        encoded[col] = encoded[col].replace(
-            ["Missing", "Unknown_Category", "<NA>", "<N/A>"], "Unknown"
-        )
+def encode_data(df: pd.DataFrame):
+    """Ordinal + binary + one-hot encoding."""
+    enc = df.copy()
+    warnings_list = []
 
-    for col, mapping in ORDINAL_MAPS.items():
-        if col in encoded.columns:
-            encoded[col] = encoded[col].map(mapping)
-            log.append(f"{col}: Ordinal Encoding")
+    for col, mapping in {**ORDINAL_MAPS, **BINARY_MAPS}.items():
+        if col not in enc.columns:
+            continue
+        encoded = enc[col].map(mapping)
+        unmapped = enc.loc[encoded.isna(), col].unique()
+        if len(unmapped) > 0:
+            warnings_list.append(f"`{col}`: values not in the mapping -> {list(unmapped)}")
+        enc[col] = encoded
 
-    if "pass_status" in encoded.columns:
-        encoded["pass_status"] = encoded["pass_status"].map(BINARY_MAPS["pass_status"])
-        log.append("pass_status: Binary Encoding")
+    nominal = [c for c in NOMINAL_COLS if c in enc.columns]
+    enc = pd.get_dummies(enc, columns=nominal, drop_first=True, dtype=int)
+    return enc, warnings_list
 
-    if "internet_access" in encoded.columns:
-        # Accept the numeric/string variants used in the notebook.
-        encoded["internet_access"] = encoded["internet_access"].replace(
-            {"1": "Yes", "0": "No", "Y": "Yes", "N": "No", 1: "Yes", 0: "No"}
-        )
-        encoded["internet_access"] = encoded["internet_access"].map(BINARY_MAPS["internet_access"])
-        log.append("internet_access: Binary Encoding")
 
-    nominal = [c for c in NOMINAL_COLS if c in encoded.columns]
-    if nominal:
-        encoded = pd.get_dummies(encoded, columns=nominal, drop_first=True, dtype=int)
-        log.append("One-Hot Encoding applied to: " + ", ".join(nominal))
+@st.cache_data(show_spinner="Cleaning and encoding the data...")
+def run_pipeline(raw: pd.DataFrame):
+    clean, log = clean_data(raw)
+    encoded, enc_warnings = encode_data(clean)
+    return clean, encoded, log, enc_warnings
 
-    return encoded, log
 
-def missing_summary(df):
-    result = df.isna().sum().rename("Missing values").to_frame()
-    result["Missing %"] = (result["Missing values"] / max(len(df), 1) * 100).round(2)
-    return result.sort_values("Missing values", ascending=False)
+@st.cache_data
+def read_csv_file(path: str) -> pd.DataFrame:
+    return pd.read_csv(path, low_memory=False)
 
-uploaded = st.file_uploader("Upload your dataset (CSV)", type=["csv"])
-if uploaded is None:
-    st.info("Please upload the CSV dataset to start. The app is designed for the Student Exam Performance & Success dataset, but it also handles other CSV files.")
+
+# --------------------------------------------------------------------------
+# Plot helpers (each returns a matplotlib figure)
+# --------------------------------------------------------------------------
+def fig_missing(raw_missing: pd.Series):
+    data = raw_missing[raw_missing > 0].sort_values()
+    fig, ax = plt.subplots(figsize=(8, 4))
+    if len(data) == 0:
+        ax.text(0.5, 0.5, "No missing values", ha="center", va="center")
+        ax.axis("off")
+        return fig
+    data.plot(kind="barh", color="tab:red", ax=ax)
+    ax.bar_label(ax.containers[0], padding=3)
+    ax.set_title("Missing values per column (before cleaning)")
+    ax.set_xlabel("Number of missing values")
+    fig.tight_layout()
+    return fig
+
+
+def fig_boxplots(data: pd.DataFrame, color: str, title: str):
+    cols = [c for c in NUMERIC_COLS if c in data.columns]
+    fig, axes = plt.subplots(1, len(cols), figsize=(4 * len(cols), 3.8))
+    axes = np.atleast_1d(axes)
+    for ax, col in zip(axes, cols):
+        sns.boxplot(y=data[col], ax=ax, color=color)
+        ax.set_title(col)
+    fig.suptitle(title)
+    fig.tight_layout()
+    return fig
+
+
+def fig_before_after(raw_num: pd.DataFrame, clean: pd.DataFrame):
+    cols = [c for c in NUMERIC_COLS if c in clean.columns]
+    fig, axes = plt.subplots(2, 2, figsize=(11, 7))
+    for ax, col in zip(axes.ravel(), cols):
+        sns.histplot(raw_num[col].dropna(), bins=30, color="tab:red", alpha=0.45, label="Before", ax=ax)
+        sns.histplot(clean[col], bins=30, color="tab:blue", alpha=0.45, label="After", ax=ax)
+        ax.set_title(col)
+        ax.legend()
+    fig.tight_layout()
+    return fig
+
+
+def fig_counts(data: pd.DataFrame, cols, ncols=3):
+    cols = [c for c in cols if c in data.columns]
+    if not cols:
+        return None
+    nrows = int(np.ceil(len(cols) / ncols))
+    fig, axes = plt.subplots(nrows, ncols, figsize=(4.5 * ncols, 3 * nrows))
+    axes = np.atleast_1d(axes).ravel()
+    for ax, col in zip(axes, cols):
+        sns.countplot(data=data, y=col, order=data[col].value_counts().index, ax=ax, color="tab:blue")
+        ax.set_title(col)
+        ax.set_xlabel("")
+        ax.set_ylabel("")
+    for ax in axes[len(cols):]:
+        ax.set_visible(False)
+    fig.tight_layout()
+    return fig
+
+
+def show(fig):
+    if fig is not None:
+        st.pyplot(fig)
+        plt.close(fig)
+
+
+# --------------------------------------------------------------------------
+# Load data
+# --------------------------------------------------------------------------
+st.title("🎓 Student Exam Performance & Success")
+st.caption("Data preprocessing (cleaning, missing data, categorical encoding) with visualizations")
+
+if CSV_PATH.exists():
+    raw = read_csv_file(str(CSV_PATH))
+else:
+    st.info(f"`{CSV_NAME}` was not found next to the app. Upload it to continue.")
+    uploaded = st.file_uploader("Upload the CSV file", type="csv")
+    if uploaded is None:
+        st.stop()
+    raw = pd.read_csv(uploaded, low_memory=False)
+
+missing_cols = [c for c in NUMERIC_COLS if c not in raw.columns]
+if missing_cols:
+    st.error(f"This file does not look like the expected dataset. Missing columns: {missing_cols}")
     st.stop()
 
-try:
-    raw_df = pd.read_csv(uploaded, low_memory=False)
-except Exception as exc:
-    st.error(f"Could not read this CSV file: {exc}")
-    st.stop()
+clean, encoded, log, enc_warnings = run_pipeline(raw)
+raw_num = raw[NUMERIC_COLS].apply(pd.to_numeric, errors="coerce")
+raw_missing = missing_report(raw)
 
-st.success("Dataset loaded successfully.")
-c1, c2, c3 = st.columns(3)
-c1.metric("Rows", f"{raw_df.shape[0]:,}")
-c2.metric("Columns", f"{raw_df.shape[1]:,}")
-c3.metric("Duplicate rows", f"{raw_df.duplicated().sum():,}")
+c1, c2, c3, c4 = st.columns(4)
+c1.metric("Rows (raw)", f"{len(raw):,}")
+c2.metric("Rows (clean)", f"{len(clean):,}", delta=f"-{log['duplicates_removed']} duplicates",
+          delta_color="off")
+c3.metric("Missing values (raw)", f"{int(raw_missing.sum()):,}")
+c4.metric("Columns (encoded)", f"{encoded.shape[1]}")
 
-tabs = st.tabs(["1. Explore", "2. Clean Data", "3. Encode Categories", "4. Visualization", "5. Download"])
+tab_raw, tab_clean, tab_cat, tab_enc, tab_out = st.tabs(
+    ["1. Raw data", "2. Cleaning", "3. Categorical columns", "4. Encoding", "5. Download"]
+)
 
-with tabs[0]:
-    st.subheader("Dataset Preview")
-    st.dataframe(raw_df.head(100), use_container_width=True)
+# ---- 1. Raw data -----------------------------------------------------------
+with tab_raw:
+    st.subheader("Raw data")
+    st.dataframe(raw.head(100))
+
     left, right = st.columns(2)
     with left:
-        st.markdown("**Data types and non-null counts**")
-        info_df = pd.DataFrame({
-            "Column": raw_df.columns,
-            "Non-null": raw_df.notna().sum().values,
-            "Data type": raw_df.dtypes.astype(str).values
-        })
-        st.dataframe(info_df, use_container_width=True, hide_index=True)
+        st.markdown("**Missing values per column**")
+        show(fig_missing(raw_missing))
     with right:
-        st.markdown("**Descriptive statistics**")
-        st.dataframe(raw_df.describe(include="all").T, use_container_width=True)
-    st.markdown("**Missing values before cleaning**")
-    st.dataframe(missing_summary(raw_df), use_container_width=True)
+        st.markdown("**Data types (raw)**")
+        st.dataframe(raw.dtypes.astype(str).rename("dtype").to_frame())
+        st.caption("The 4 numeric columns are read as text because of junk values.")
 
-with tabs[1]:
-    st.subheader("Data Cleaning & Missing Values")
-    if st.button("Run Data Cleaning", type="primary", key="clean_btn"):
-        cleaned, cleaning_log = clean_data(raw_df)
-        st.session_state["cleaned_df"] = cleaned
-        st.session_state["cleaning_log"] = cleaning_log
-    if "cleaned_df" in st.session_state:
-        cleaned = st.session_state["cleaned_df"]
-        st.success("Data cleaning completed.")
-        for item in st.session_state["cleaning_log"]:
-            st.write("• " + item)
-        a, b, c = st.columns(3)
-        a.metric("Rows after cleaning", f"{len(cleaned):,}")
-        b.metric("Remaining missing cells", f"{int(cleaned.isna().sum().sum()):,}")
-        c.metric("Duplicates remaining", f"{int(cleaned.duplicated().sum()):,}")
-        st.markdown("**Missing values after cleaning**")
-        st.dataframe(missing_summary(cleaned), use_container_width=True)
-        st.markdown("**Cleaned data preview**")
-        st.dataframe(cleaned.head(100), use_container_width=True)
+    st.markdown("**Numeric columns before cleaning**")
+    show(fig_boxplots(raw_num, "tab:red", "Numeric columns BEFORE cleaning"))
+
+# ---- 2. Cleaning -----------------------------------------------------------
+with tab_clean:
+    st.subheader("What the cleaning did")
+    a, b = st.columns(2)
+    with a:
+        st.markdown("**Invalid values set to missing**")
+        st.dataframe(pd.Series(log["invalid_values"], name="count").to_frame())
+    with b:
+        st.markdown("**Median used to fill numeric columns**")
+        st.dataframe(pd.Series(log["medians"], name="median").round(2).to_frame())
+
+    remaining = int(clean.isnull().sum().sum())
+    if remaining == 0:
+        st.success(f"No missing values left. {log['duplicates_removed']} duplicate rows removed.")
     else:
-        st.warning("Click 'Run Data Cleaning' to create the cleaned dataset.")
+        st.warning(f"{remaining} missing values are still left.")
 
-with tabs[2]:
-    st.subheader("Categorical Data Encoding")
-    if "cleaned_df" not in st.session_state:
-        st.warning("Run Data Cleaning first.")
-    else:
-        if st.button("Run Categorical Encoding", type="primary", key="encode_btn"):
-            encoded, encoding_log = encode_data(st.session_state["cleaned_df"])
-            st.session_state["encoded_df"] = encoded
-            st.session_state["encoding_log"] = encoding_log
-        if "encoded_df" in st.session_state:
-            for item in st.session_state["encoding_log"]:
-                st.write("• " + item)
-            st.metric("Encoded dataset columns", st.session_state["encoded_df"].shape[1])
-            st.dataframe(st.session_state["encoded_df"].head(100), use_container_width=True)
-            st.markdown("**Encoded data types**")
-            dtype_counts = st.session_state["encoded_df"].dtypes.astype(str).value_counts().rename_axis("Data type").to_frame("Columns")
-            st.dataframe(dtype_counts, use_container_width=True)
-        else:
-            st.info("Click 'Run Categorical Encoding' to encode the cleaned data.")
+    st.markdown("**Before vs after**")
+    show(fig_before_after(raw_num, clean))
+    show(fig_boxplots(clean, "tab:blue", "Numeric columns AFTER cleaning"))
 
-with tabs[3]:
-    st.subheader("Data Visualization")
-    st.caption("Charts are generated from the uploaded data and, when available, the cleaned/encoded data.")
-    data_for_charts = st.session_state.get("cleaned_df", raw_df)
-    numeric_cols = data_for_charts.select_dtypes(include=np.number).columns.tolist()
-    categorical_cols = data_for_charts.select_dtypes(include=["object", "category", "string"]).columns.tolist()
+    with st.expander("Cleaned data"):
+        st.dataframe(clean.head(100))
 
-    st.markdown("**Missing values by column (before cleaning)**")
-    missing_before = raw_df.isna().sum().sort_values(ascending=False)
-    missing_before = missing_before[missing_before > 0]
-    if len(missing_before):
-        fig, ax = plt.subplots(figsize=(10, 4))
-        missing_before.plot(kind="bar", ax=ax)
-        ax.set_ylabel("Missing count")
-        ax.set_xlabel("Column")
-        ax.tick_params(axis="x", rotation=45)
+# ---- 3. Categorical columns --------------------------------------------------
+with tab_cat:
+    st.subheader("Categorical columns (cleaned text)")
+    st.markdown("**Student profile**")
+    show(fig_counts(clean, PROFILE_COLS))
+    st.markdown("**Study habits**")
+    show(fig_counts(clean, HABIT_COLS))
+
+    if "pass_status" in clean.columns:
+        st.subheader("Relationship with the results")
+        show(fig_counts(clean, ["pass_status", "performance_level", "performance_grade"]))
+
+        fig, axes = plt.subplots(1, len(NUMERIC_COLS), figsize=(4 * len(NUMERIC_COLS), 3.8))
+        for ax, col in zip(np.atleast_1d(axes), NUMERIC_COLS):
+            sns.boxplot(data=clean, x="pass_status", y=col, ax=ax)
+            ax.set_title(col)
+        fig.suptitle("Numeric features by pass status")
         fig.tight_layout()
-        st.pyplot(fig)
-        plt.close(fig)
-    else:
-        st.info("No native NaN values found in the uploaded file.")
+        show(fig)
 
-    if numeric_cols:
-        selected_num = st.selectbox("Choose a numeric column", numeric_cols)
-        fig, ax = plt.subplots(figsize=(9, 4))
-        sns.histplot(data_for_charts[selected_num].dropna(), kde=True, ax=ax)
-        ax.set_title(f"Distribution of {selected_num}")
+        options = [c for c in HABIT_COLS + PROFILE_COLS if c in clean.columns]
+        chosen = st.selectbox("Pass / fail share inside each category of:", options,
+                              index=options.index("study_consistency") if "study_consistency" in options else 0)
+        share = pd.crosstab(clean[chosen], clean["pass_status"], normalize="index") * 100
+        fig, ax = plt.subplots(figsize=(7, 3.8))
+        share.plot(kind="bar", stacked=True, ax=ax, rot=0)
+        ax.set_ylabel("% of students")
+        ax.set_xlabel("")
+        ax.set_title(f"pass_status by {chosen}")
         fig.tight_layout()
-        st.pyplot(fig)
-        plt.close(fig)
+        show(fig)
 
-    if categorical_cols:
-        selected_cat = st.selectbox("Choose a categorical column", categorical_cols)
-        counts = data_for_charts[selected_cat].astype(str).value_counts().head(15)
-        fig, ax = plt.subplots(figsize=(9, 4))
-        sns.barplot(x=counts.values, y=counts.index, ax=ax)
-        ax.set_xlabel("Count")
-        ax.set_ylabel(selected_cat)
-        ax.set_title(f"Top categories in {selected_cat}")
-        fig.tight_layout()
-        st.pyplot(fig)
-        plt.close(fig)
+# ---- 4. Encoding -------------------------------------------------------------
+with tab_enc:
+    st.subheader("Categorical encoding")
+    st.markdown(
+        "- **Ordinal** (Low < Medium < High, grades ...): mapped to 0, 1, 2 ...\n"
+        "- **Binary** (Pass/Fail, Yes/No): mapped to 0 / 1\n"
+        "- **One-hot** (gender, school type ...): one 0/1 column per category (first one dropped)\n"
+        "- `Unknown` is encoded as **-1**"
+    )
+    for w in enc_warnings:
+        st.warning(w)
+    if not enc_warnings:
+        st.success("Every value was found in the mappings.")
 
-    if len(numeric_cols) >= 2:
-        st.markdown("**Correlation heatmap**")
-        corr = data_for_charts[numeric_cols].corr(numeric_only=True)
-        fig, ax = plt.subplots(figsize=(10, 7))
-        sns.heatmap(corr, cmap="coolwarm", center=0, ax=ax)
-        fig.tight_layout()
-        st.pyplot(fig)
-        plt.close(fig)
+    st.dataframe(encoded.head(100))
+    st.write("Shape:", encoded.shape,
+             "| Missing values:", int(encoded.isnull().sum().sum()),
+             "| Non-numeric columns:", list(encoded.select_dtypes(exclude="number").columns))
 
-    if "cleaned_df" in st.session_state:
-        st.markdown("**Missing values after cleaning**")
-        missing_after = st.session_state["cleaned_df"].isna().sum().sort_values(ascending=False)
-        missing_after = missing_after[missing_after > 0]
-        if len(missing_after):
-            fig, ax = plt.subplots(figsize=(10, 4))
-            missing_after.plot(kind="bar", ax=ax)
-            ax.set_ylabel("Missing count")
-            ax.tick_params(axis="x", rotation=45)
-            fig.tight_layout()
-            st.pyplot(fig)
-            plt.close(fig)
-        else:
-            st.success("No missing values remain after cleaning.")
+    ordered = [c for c in list(ORDINAL_MAPS) + list(BINARY_MAPS) if c in encoded.columns]
+    corr_df = encoded[[c for c in NUMERIC_COLS if c in encoded.columns] + ordered].copy()
+    corr_df[ordered] = corr_df[ordered].replace(-1, np.nan)   # 'Unknown' shouldn't distort the correlation
+    fig, ax = plt.subplots(figsize=(12, 9))
+    sns.heatmap(corr_df.corr(), annot=True, fmt=".2f", cmap="coolwarm", center=0,
+                linewidths=0.5, annot_kws={"size": 7}, ax=ax)
+    ax.set_title("Correlation matrix of the encoded features")
+    fig.tight_layout()
+    show(fig)
 
-with tabs[4]:
-    st.subheader("Download Processed Dataset")
-    choice = st.radio("Choose which dataset to download", ["Cleaned data", "Encoded data"], horizontal=True)
-    target = st.session_state.get("cleaned_df") if choice == "Cleaned data" else st.session_state.get("encoded_df")
-    if target is None:
-        st.warning("Run the corresponding preprocessing step first.")
-    else:
-        buffer = io.BytesIO()
-        target.to_csv(buffer, index=False, encoding="utf-8-sig")
-        st.download_button(
-            label=f"⬇️ Download {choice.lower()} as CSV",
-            data=buffer.getvalue(),
-            file_name="cleaned_data.csv" if choice == "Cleaned data" else "encoded_data.csv",
-            mime="text/csv"
-        )
-        st.write(f"Ready to download: **{target.shape[0]:,} rows × {target.shape[1]:,} columns**.")
+# ---- 5. Download -------------------------------------------------------------
+with tab_out:
+    st.subheader("Download the results")
+    d1, d2 = st.columns(2)
+    d1.download_button("⬇️ Cleaned data (CSV)", clean.to_csv(index=False).encode("utf-8"),
+                       file_name="student_exam_cleaned.csv", mime="text/csv")
+    d2.download_button("⬇️ Encoded data (CSV)", encoded.to_csv(index=False).encode("utf-8"),
+                       file_name="student_exam_encoded.csv", mime="text/csv")

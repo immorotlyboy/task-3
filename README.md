@@ -1,20 +1,18 @@
-# Data Preprocessing Streamlit App
+# Student Exam Performance & Success - Streamlit app
 
-## Files
-- `app.py`: Streamlit application
-- `requirements.txt`: Python dependencies
+Data preprocessing (cleaning, missing data, categorical encoding) with visualizations.
 
 ## Run locally
-1. Put your CSV dataset in an accessible folder.
-2. Open a terminal in this project folder.
-3. Install dependencies:
-   ```bash
-   pip install -r requirements.txt
-   ```
-4. Run:
-   ```bash
-   streamlit run app.py
-   ```
-5. Upload `Student Exam Performance & Success.csv` in the app.
+```bash
+pip install -r requirements.txt
+streamlit run app.py
+```
 
-The app follows the preprocessing and categorical-encoding mappings in the supplied notebook. It also provides dataset exploration, visualizations, and CSV downloads.
+## Files that must be in the repo
+- `app.py`
+- `requirements.txt`
+- `Student Exam Performance & Success.csv`  (same folder as `app.py`; if it is missing the app asks for an upload)
+
+## Deploy on Streamlit Community Cloud
+1. Push the files above to GitHub.
+2. Go to share.streamlit.io -> New app -> choose the repo and set the main file to `app.py`.
